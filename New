@@ -1,0 +1,89 @@
+# save as make_chicago_highlight_map.py and run: python make_chicago_highlight_map.py
+import geopandas as gpd
+import folium
+import json
+from shapely.geometry import mapping
+
+# === CONFIG ===
+# Point these to the files you downloaded (or to the raw GitHub URL if you have internet)
+TOPOJSON_PATH = "chicago-community-areas.topojson"   # or path/to/community_areas.geojson
+OUTPUT_HTML = "chicago_highlighted_neighborhoods.html"
+OUTPUT_PNG = "chicago_highlighted_neighborhoods.png"  # optional static export (requires selenium or save via screenshot)
+
+# names to highlight (must match the 'community' or 'community_area_name' field in the file)
+HIGHLIGHT_NAMES = [
+    "ENGLEWOOD",
+    "WEST GARFIELD PARK",
+    "EAST GARFIELD PARK",
+    "WEST ENGLEWOOD",
+    "NORTH LAWNDALE",
+    "AUSTIN",
+    "SOUTH SHORE"
+]
+
+# === LOAD GEO ===
+# handle topojson OR geojson
+try:
+    gdf = gpd.read_file(TOPOJSON_PATH)
+except Exception as e:
+    # if the file is GeoJSON with property name 'community', try alternative
+    raise
+
+# inspect columns to find the community name field
+print("Columns:", gdf.columns.tolist())
+
+# common name fields: 'community', 'community_area', 'community_name', 'area_name'
+name_field = None
+for candidate in ["community", "community_area", "community_name", "Community", "AREA_NAME", "COMMUNITY"]:
+    if candidate in gdf.columns:
+        name_field = candidate
+        break
+if not name_field:
+    # fallback: print first few rows to inspect
+    print(gdf.head())
+    raise SystemExit("Cannot find community name field - open the file and set name_field manually.")
+
+# normalize names for matching
+gdf[name_field] = gdf[name_field].astype(str).str.upper().str.strip()
+
+# filter highlighted areas
+highlight_gdf = gdf[gdf[name_field].isin(HIGHLIGHT_NAMES)].copy()
+print("Found highlights:", highlight_gdf[name_field].tolist())
+
+# create folium map centered on Chicago
+centroid = gdf.unary_union.centroid
+m = folium.Map(location=[centroid.y, centroid.x], zoom_start=11, tiles="CartoDB positron")
+
+# add all community areas in light grey
+folium.GeoJson(
+    gdf.to_json(),
+    name="Community Areas",
+    style_function=lambda feature: {
+        "fillColor": "#f0f0f0",
+        "color": "#999999",
+        "weight": 0.5,
+        "fillOpacity": 0.3,
+    },
+    tooltip=folium.GeoJsonTooltip(fields=[name_field], aliases=["Community:"]),
+).add_to(m)
+
+# add highlights with stronger color
+def style_highlight(feature):
+    return {
+        "fillColor": "#ff6666",
+        "color": "#cc0000",
+        "weight": 2,
+        "fillOpacity": 0.45,
+    }
+
+folium.GeoJson(
+    highlight_gdf.to_json(), name="Highlights",
+    style_function=style_highlight,
+    tooltip=folium.GeoJsonTooltip(fields=[name_field], aliases=["Community:"])
+).add_to(m)
+
+folium.LayerControl().add_to(m)
+
+# save interactive map
+m.save(OUTPUT_HTML)
+print("Saved interactive map to:", OUTPUT_HTML)
